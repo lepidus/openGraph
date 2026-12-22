@@ -2,6 +2,8 @@
 
 namespace APP\plugins\generic\openGraph;
 
+use PKP\file\FileManager;
+
 class OpenGraphImageReducer
 {
     public const MAX_FILE_SIZE = 600000;
@@ -10,24 +12,53 @@ class OpenGraphImageReducer
     public const QUALITIES = [85, 75, 65];
     public const BYTES_PER_PIXEL = 5;
 
+    public const COPIES_DIRECTORY = 'openGraph';
+
     public function getReducedFileName(string $directory, string $fileName): ?string
     {
         $sourcePath = $directory . '/' . $fileName;
-        if (!is_file($sourcePath) || filesize($sourcePath) < self::MAX_FILE_SIZE) {
+        if (!$this->isTooHeavy($sourcePath)) {
             return null;
         }
 
-        $reducedFileName = str_replace('.', '_', $fileName) . '_og.jpg';
+        $reducedFileName = self::COPIES_DIRECTORY . '/' . $fileName . '.' . filemtime($sourcePath) . '.jpg';
         $reducedPath = $directory . '/' . $reducedFileName;
-        if (is_file($reducedPath) && filemtime($reducedPath) === filemtime($sourcePath)) {
+        if (is_file($reducedPath)) {
             return $reducedFileName;
         }
 
         $contents = $this->reduce($sourcePath);
-        if ($contents === null || !$this->store($contents, $sourcePath, $reducedPath)) {
+        if ($contents === null || !$this->store($contents, $reducedPath)) {
             return null;
         }
         return $reducedFileName;
+    }
+
+    public function removeStaleCopies(string $directory): void
+    {
+        foreach ($this->getCopies($directory) as $copyPath) {
+            $isCopy = preg_match('/^(.+)\.(\d+)\.jpg$/', basename($copyPath), $matches);
+            $sourcePath = $isCopy ? $directory . '/' . $matches[1] : null;
+            if ($isCopy && (!$this->isTooHeavy($sourcePath) || filemtime($sourcePath) !== (int) $matches[2])) {
+                @unlink($copyPath);
+            }
+        }
+    }
+
+    public function removeAllCopies(string $directory): void
+    {
+        array_map('unlink', $this->getCopies($directory));
+    }
+
+    protected function getCopies(string $directory): array
+    {
+        return glob($directory . '/' . self::COPIES_DIRECTORY . '/*.jpg') ?: [];
+    }
+
+    protected function isTooHeavy(string $path): bool
+    {
+        clearstatcache(true, $path);
+        return is_file($path) && filesize($path) >= self::MAX_FILE_SIZE;
     }
 
     protected function reduce(string $sourcePath): ?string
@@ -76,9 +107,12 @@ class OpenGraphImageReducer
         return (string) ob_get_clean();
     }
 
-    protected function store(string $contents, string $sourcePath, string $reducedPath): bool
+    protected function store(string $contents, string $reducedPath): bool
     {
         $directory = dirname($reducedPath);
+        if (!is_dir($directory) && (!is_writable(dirname($directory)) || !(new FileManager())->mkdir($directory))) {
+            return false;
+        }
         if (!is_writable($directory)) {
             return false;
         }
@@ -87,13 +121,11 @@ class OpenGraphImageReducer
             return false;
         }
         $stored = file_put_contents($temporaryPath, $contents) === strlen($contents)
-            && chmod($temporaryPath, fileperms($sourcePath) & 0666)
-            && touch($temporaryPath, filemtime($sourcePath))
+            && (new FileManager())->setMode($temporaryPath, FileManager::FILE_MODE_MASK)
             && rename($temporaryPath, $reducedPath);
         if (!$stored) {
             @unlink($temporaryPath);
         }
-        clearstatcache(true, $reducedPath);
         return $stored;
     }
 

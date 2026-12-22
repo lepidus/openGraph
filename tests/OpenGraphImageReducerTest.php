@@ -20,6 +20,8 @@ class OpenGraphImageReducerTest extends PKPTestCase
 
     protected function tearDown(): void
     {
+        $this->reducer->removeAllCopies($this->directory);
+        @rmdir($this->directory . '/openGraph');
         array_map('unlink', glob($this->directory . '/*'));
         rmdir($this->directory);
         parent::tearDown();
@@ -44,14 +46,14 @@ class OpenGraphImageReducerTest extends PKPTestCase
 
         $reduced = $this->reducer->getReducedFileName($this->directory, 'cover.png');
 
-        self::assertSame('cover_png_og.jpg', $reduced);
+        self::assertMatchesRegularExpression('#^openGraph/cover\.png\.\d+\.jpg$#', $reduced);
         [$width, $height, $type] = getimagesize($this->directory . '/' . $reduced);
         self::assertLessThan(600000, filesize($this->directory . '/' . $reduced));
         self::assertGreaterThanOrEqual(300, $width);
         self::assertEqualsWithDelta(1.3, $width / $height, 0.01);
         self::assertSame(IMAGETYPE_JPEG, $type);
         self::assertSame($originalHash, md5_file($this->directory . '/cover.png'));
-        self::assertCount(2, glob($this->directory . '/*'));
+        self::assertCount(1, glob($this->directory . '/openGraph/*'));
     }
 
     public function testShouldKeepOriginalWhenItIsAlreadyLight(): void
@@ -65,19 +67,32 @@ class OpenGraphImageReducerTest extends PKPTestCase
     public function testShouldReuseReducedImageUntilOriginalChanges(): void
     {
         $this->createNoisyPng('cover.png', 600, 600);
-        $reducedPath = $this->directory . '/' . $this->reducer->getReducedFileName($this->directory, 'cover.png');
-        $originalTime = filemtime($this->directory . '/cover.png');
-        file_put_contents($reducedPath, 'cached');
-        touch($reducedPath, $originalTime);
-        clearstatcache();
+        $reduced = $this->reducer->getReducedFileName($this->directory, 'cover.png');
+        file_put_contents($this->directory . '/' . $reduced, 'cached');
 
-        $this->reducer->getReducedFileName($this->directory, 'cover.png');
-        self::assertSame('cached', file_get_contents($reducedPath));
+        self::assertSame($reduced, $this->reducer->getReducedFileName($this->directory, 'cover.png'));
+        self::assertSame('cached', file_get_contents($this->directory . '/' . $reduced));
 
-        touch($this->directory . '/cover.png', $originalTime + 10);
-        clearstatcache();
-        $this->reducer->getReducedFileName($this->directory, 'cover.png');
-        self::assertSame(IMAGETYPE_JPEG, getimagesize($reducedPath)[2]);
+        touch($this->directory . '/cover.png', time() + 10);
+        $renewed = $this->reducer->getReducedFileName($this->directory, 'cover.png');
+        $this->reducer->removeStaleCopies($this->directory);
+
+        self::assertNotSame($reduced, $renewed);
+        self::assertSame([$this->directory . '/' . $renewed], glob($this->directory . '/openGraph/*'));
+    }
+
+    public function testShouldRemoveOnlyCopiesOfDeletedImages(): void
+    {
+        $this->createNoisyPng('deleted.png', 600, 600);
+        $this->createNoisyPng('kept.png', 600, 600);
+        $this->reducer->getReducedFileName($this->directory, 'deleted.png');
+        $kept = $this->reducer->getReducedFileName($this->directory, 'kept.png');
+        unlink($this->directory . '/deleted.png');
+
+        $this->reducer->removeStaleCopies($this->directory);
+
+        self::assertSame([$this->directory . '/' . $kept], glob($this->directory . '/openGraph/*'));
+        self::assertFileExists($this->directory . '/kept.png');
     }
 
     public function testShouldKeepOriginalWhenFileIsNotAReadableImage(): void

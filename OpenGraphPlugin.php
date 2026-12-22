@@ -38,6 +38,7 @@ class OpenGraphPlugin extends GenericPlugin
                 Hook::add('PreprintHandler::view', $this->submissionView(...));
                 Hook::add('CatalogBookHandler::book', $this->submissionView(...));
                 Hook::add('TemplateManager::display', $this->issueView(...));
+                Hook::add('Publication::edit', $this->removeStaleImages(...));
             }
             return true;
         }
@@ -65,6 +66,7 @@ class OpenGraphPlugin extends GenericPlugin
         $template = $args[1];
 
         if ($template == 'frontend/pages/issue.tpl') {
+            $this->removeStaleImages($hookName, $args);
             $templateMgr = $args[0];
             $request = $this->getRequest();
             $context = $request->getContext();
@@ -120,6 +122,7 @@ class OpenGraphPlugin extends GenericPlugin
             $objectType = "article";
         }
         $publicationLocale = $publication->getData('locale');
+        $this->removeStaleImages($hookName, $args);
 
         $templateMgr = TemplateManager::getManager($request);
         $templateMgr->addHeader('openGraphSiteName', '<meta property="og:site_name" content="' . htmlspecialchars($context->getName($context->getPrimaryLocale())) . '"/>');
@@ -205,12 +208,37 @@ class OpenGraphPlugin extends GenericPlugin
 
     public function getShareableImageUrl(string $imageUrl, int $contextId): string
     {
-        if (!$this->getSetting($contextId, 'useReducedImage')) {
+        if (!$this->usesReducedImage($contextId)) {
             return $imageUrl;
         }
-        $directory = (new PublicFileManager())->getContextFilesPath($contextId);
-        $reducedFileName = (new OpenGraphImageReducer())->getReducedFileName($directory, basename($imageUrl));
+        $reducedFileName = (new OpenGraphImageReducer())->getReducedFileName($this->getImagesDirectory($contextId), basename($imageUrl));
         return $reducedFileName ? dirname($imageUrl) . '/' . $reducedFileName : $imageUrl;
+    }
+
+    public function usesReducedImage(int $contextId): bool
+    {
+        return (bool) $this->getSetting($contextId, 'useReducedImage');
+    }
+
+    public function setUsesReducedImage(int $contextId, bool $usesReducedImage): void
+    {
+        $this->updateSetting($contextId, 'useReducedImage', $usesReducedImage, 'bool');
+        if (!$usesReducedImage) {
+            (new OpenGraphImageReducer())->removeAllCopies($this->getImagesDirectory($contextId));
+        }
+    }
+
+    public function removeStaleImages($hookName, $args)
+    {
+        if ($context = $this->getRequest()->getContext()) {
+            (new OpenGraphImageReducer())->removeStaleCopies($this->getImagesDirectory($context->getId()));
+        }
+        return false;
+    }
+
+    protected function getImagesDirectory(int $contextId): string
+    {
+        return (new PublicFileManager())->getContextFilesPath($contextId);
     }
 
     public function getActions($request, $actionArgs)
