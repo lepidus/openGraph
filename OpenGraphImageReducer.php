@@ -15,6 +15,7 @@ class OpenGraphImageReducer
     public const BYTES_PER_PIXEL = 10;
 
     public const COPIES_DIRECTORY = 'openGraph';
+    public const TEMPORARY_FILE_LIFETIME = 3600;
 
     public function getReducedFileName(string $directory, string $fileName): ?string
     {
@@ -43,23 +44,49 @@ class OpenGraphImageReducer
 
     public function removeStaleCopies(string $directory): void
     {
-        foreach ($this->getCopies($directory) as $copyPath) {
-            $isCopy = preg_match('/^(.+)\.(\d+)\.jpg$/', basename($copyPath), $matches);
-            $sourcePath = $isCopy ? $directory . '/' . $matches[1] : null;
-            if ($isCopy && (!$this->isTooHeavy($sourcePath) || filemtime($sourcePath) !== (int) $matches[2])) {
+        foreach ($this->getCopies($directory) as $copyPath => [$fileName, $modifiedTime]) {
+            $sourcePath = $directory . '/' . $fileName;
+            if (!$this->isTooHeavy($sourcePath) || filemtime($sourcePath) !== $modifiedTime) {
                 @unlink($copyPath);
+            }
+        }
+        foreach ($this->getTemporaryFiles($directory) as $temporaryPath) {
+            if ((int) @filemtime($temporaryPath) < time() - self::TEMPORARY_FILE_LIFETIME) {
+                @unlink($temporaryPath);
             }
         }
     }
 
     public function removeAllCopies(string $directory): void
     {
-        array_map('unlink', $this->getCopies($directory));
+        foreach (array_merge(array_keys($this->getCopies($directory)), $this->getTemporaryFiles($directory)) as $path) {
+            @unlink($path);
+        }
     }
 
     protected function getCopies(string $directory): array
     {
-        return glob($directory . '/' . self::COPIES_DIRECTORY . '/*.jpg') ?: [];
+        $copies = [];
+        foreach ($this->getFileNames($directory) as $name) {
+            if (preg_match('/^(.+)\.(\d+)\.jpg$/', $name, $matches)) {
+                $copies[$directory . '/' . self::COPIES_DIRECTORY . '/' . $name] = [$matches[1], (int) $matches[2]];
+            }
+        }
+        return $copies;
+    }
+
+    protected function getTemporaryFiles(string $directory): array
+    {
+        $names = preg_grep('/\.\d+\.jpg\.[^\/]+\.tmp$/', $this->getFileNames($directory));
+        return array_map(function ($name) use ($directory) {
+            return $directory . '/' . self::COPIES_DIRECTORY . '/' . $name;
+        }, array_values($names));
+    }
+
+    protected function getFileNames(string $directory): array
+    {
+        $copiesDirectory = $directory . '/' . self::COPIES_DIRECTORY;
+        return is_dir($copiesDirectory) ? (scandir($copiesDirectory) ?: []) : [];
     }
 
     protected function isTooHeavy(string $path): bool
@@ -169,23 +196,32 @@ class OpenGraphImageReducer
     {
         if (!is_dir($directory) && is_writable(dirname($directory))) {
             @(new FileManager())->mkdir($directory);
+            clearstatcache(true, $directory);
         }
         return is_dir($directory) && is_writable($directory);
     }
 
     protected function store(string $contents, string $reducedPath): bool
     {
-        $temporaryPath = tempnam(dirname($reducedPath), 'og_');
-        if ($temporaryPath === false) {
+        $temporaryPath = $this->getTemporaryPath($reducedPath);
+        $file = @fopen($temporaryPath, 'xb');
+        if (!$file) {
             return false;
         }
-        $stored = file_put_contents($temporaryPath, $contents) === strlen($contents)
+        $written = fwrite($file, $contents) === strlen($contents);
+        $stored = fclose($file)
+            && $written
             && (new FileManager())->setMode($temporaryPath, FileManager::FILE_MODE_MASK)
-            && rename($temporaryPath, $reducedPath);
+            && @rename($temporaryPath, $reducedPath);
         if (!$stored) {
             @unlink($temporaryPath);
         }
         return $stored;
+    }
+
+    protected function getTemporaryPath(string $reducedPath): string
+    {
+        return $reducedPath . '.' . uniqid('', true) . '.tmp';
     }
 
     protected function fitsInMemory(int $width, int $height, int $unreadBytes): bool
