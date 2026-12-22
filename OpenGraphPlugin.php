@@ -16,8 +16,12 @@
 namespace APP\plugins\generic\openGraph;
 
 use APP\core\Application;
+use APP\file\PublicFileManager;
 use APP\template\TemplateManager;
+use PKP\core\JSONMessage;
 use PKP\core\PKPString;
+use PKP\linkAction\LinkAction;
+use PKP\linkAction\request\AjaxModal;
 use PKP\plugins\GenericPlugin;
 use PKP\plugins\Hook;
 
@@ -73,7 +77,7 @@ class OpenGraphPlugin extends GenericPlugin
                 $templateMgr->addHeader('openGraphUrl', '<meta property="og:url" content="' . htmlspecialchars($request->url(null, 'issue', 'view', array($issue->getBestIssueId()))) . '"/>');
                 $templateMgr->addHeader('openGraphLocale', '<meta property="og:locale" content="' . htmlspecialchars($this->getOpenGraphLocale($context->getPrimaryLocale())) . '"/>');
                 if ($issue && $issueCoverImage = $issue->getLocalizedCoverImageUrl()) {
-                    $templateMgr->addHeader('openGraphImage', '<meta name="image" property="og:image" content="' . htmlspecialchars($issueCoverImage) . '"/>');
+                    $templateMgr->addHeader('openGraphImage', '<meta name="image" property="og:image" content="' . htmlspecialchars($this->getShareableImageUrl($issueCoverImage, $context->getId())) . '"/>');
                     $templateMgr->addHeader('twitterCard', '<meta name="twitter:card" content="summary_large_image" />');
                     $templateMgr->addHeader('twitterSiteName', '<meta name="twitter:site" content="' . htmlspecialchars($context->getName($context->getPrimaryLocale())) . '"/>');
                     $templateMgr->addHeader('twitterTitle', '<meta name="twitter:title" content="' . htmlspecialchars($context->getName($context->getPrimaryLocale())) . " " . htmlspecialchars($issue->getIssueIdentification()) . '"/>');
@@ -155,6 +159,7 @@ class OpenGraphPlugin extends GenericPlugin
             $openGraphImage = $submissionCoverImage;
         }
         if ($openGraphImage) {
+            $openGraphImage = $this->getShareableImageUrl($openGraphImage, $context->getId());
             $templateMgr->addHeader('openGraphImage', '<meta name="image" property="og:image" content="' . htmlspecialchars($openGraphImage) . '"/>');
         }
 
@@ -196,6 +201,54 @@ class OpenGraphPlugin extends GenericPlugin
         }
 
         return false;
+    }
+
+    public function getShareableImageUrl(string $imageUrl, int $contextId): string
+    {
+        if (!$this->getSetting($contextId, 'useReducedImage')) {
+            return $imageUrl;
+        }
+        $directory = (new PublicFileManager())->getContextFilesPath($contextId);
+        $reducedFileName = (new OpenGraphImageReducer())->getReducedFileName($directory, basename($imageUrl));
+        return $reducedFileName ? dirname($imageUrl) . '/' . $reducedFileName : $imageUrl;
+    }
+
+    public function getActions($request, $actionArgs)
+    {
+        $actions = parent::getActions($request, $actionArgs);
+        if (!$this->getEnabled() || !$request->getContext()) {
+            return $actions;
+        }
+        $url = $request->getRouter()->url($request, null, null, 'manage', null, [
+            'verb' => 'settings',
+            'plugin' => $this->getName(),
+            'category' => 'generic',
+        ]);
+        array_unshift($actions, new LinkAction(
+            'settings',
+            new AjaxModal($url, $this->getDisplayName()),
+            __('manager.plugins.settings')
+        ));
+        return $actions;
+    }
+
+    public function manage($args, $request)
+    {
+        $context = $request->getContext();
+        if ($request->getUserVar('verb') !== 'settings' || !$context) {
+            return parent::manage($args, $request);
+        }
+        $form = new OpenGraphSettingsForm($this, $context->getId());
+        if (!$request->getUserVar('save')) {
+            $form->initData();
+            return new JSONMessage(true, $form->fetch($request));
+        }
+        $form->readInputData();
+        if (!$form->validate()) {
+            return new JSONMessage(true, $form->fetch($request));
+        }
+        $form->execute();
+        return new JSONMessage(true);
     }
 
     /**
