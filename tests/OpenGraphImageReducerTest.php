@@ -132,4 +132,107 @@ class OpenGraphImageReducerTest extends PKPTestCase
         self::assertNull($this->reducer->getReducedFileName($this->directory, 'cover.svg'));
         self::assertNull($this->reducer->getReducedFileName($this->directory, 'missing.png'));
     }
+
+    private function createPngHeader(string $fileName, int $width, int $height, int $fileSize = 700000): void
+    {
+        $header = pack('N', 13) . 'IHDR' . pack('NNCCCCC', $width, $height, 8, 6, 0, 0, 0);
+        file_put_contents($this->directory . '/' . $fileName, "\x89PNG\r\n\x1a\n" . $header . str_repeat("\0", 700000));
+        $file = fopen($this->directory . '/' . $fileName, 'r+');
+        ftruncate($file, $fileSize);
+        fclose($file);
+    }
+
+    private function createReducerThatMustNotReduce(int $memoryLimit): OpenGraphImageReducer
+    {
+        $reducer = new class () extends OpenGraphImageReducer {
+            public $memoryLimit;
+
+            protected function getMemoryLimit(): int
+            {
+                return $this->memoryLimit;
+            }
+
+            protected function reduce(string $sourcePath, int $fileSize): ?string
+            {
+                throw new \Exception('The image should not be decoded');
+            }
+        };
+        $reducer->memoryLimit = $memoryLimit;
+        return $reducer;
+    }
+
+    public function testShouldKeepOriginalWhenDimensionsAreInvalid(): void
+    {
+        $this->createPngHeader('width.png', 0, 100);
+        $this->createPngHeader('height.png', 100, 0);
+        $reducer = $this->createReducerThatMustNotReduce(256 * 1024 ** 2);
+
+        self::assertNull($reducer->getReducedFileName($this->directory, 'width.png'));
+        self::assertNull($reducer->getReducedFileName($this->directory, 'height.png'));
+    }
+
+    public function testShouldKeepOriginalWhenItIsTooLargeEvenWithUnlimitedMemory(): void
+    {
+        $this->createPngHeader('pixels.png', 6000, 5000);
+        $this->createPngHeader('bytes.png', 1000, 1000, 30000001);
+        $reducer = $this->createReducerThatMustNotReduce(-1);
+
+        self::assertNull($reducer->getReducedFileName($this->directory, 'pixels.png'));
+        self::assertNull($reducer->getReducedFileName($this->directory, 'bytes.png'));
+    }
+
+    public function testShouldKeepOriginalWhenMemoryIsInsufficient(): void
+    {
+        $this->createPngHeader('cover.png', 3307, 4677);
+
+        self::assertNull($this->createReducerThatMustNotReduce(128 * 1024 ** 2)->getReducedFileName($this->directory, 'cover.png'));
+    }
+
+    public function testShouldDetectMissingJpegSupport(): void
+    {
+        $script = 'function import($class) {} require $argv[1]; $method = new ReflectionMethod($argv[2], "isSupported");'
+            . ' $method->setAccessible(true); echo json_encode($method->invoke(new $argv[2]()));';
+        $file = (new \ReflectionClass(OpenGraphImageReducer::class))->getFileName();
+        $run = function (string $disabledFunctions) use ($script, $file) {
+            return shell_exec(implode(' ', array_map('escapeshellarg', [
+                PHP_BINARY, '-d', 'disable_functions=' . $disabledFunctions, '-r', $script, '--', $file, OpenGraphImageReducer::class,
+            ])));
+        };
+
+        self::assertSame('true', $run(''));
+        self::assertSame('false', $run('imagejpeg'));
+    }
+
+    public function testShouldValidateTheSameContentsThatAreDecoded(): void
+    {
+        $this->createNoisyPng('cover.png', 500, 500);
+        $reducer = new class () extends OpenGraphImageReducer {
+            public $memoryLimit;
+
+            protected function getMemoryLimit(): int
+            {
+                return $this->memoryLimit;
+            }
+
+            protected function prepareDirectory(string $directory): bool
+            {
+                $path = dirname($directory) . '/cover.png';
+                $fileSize = filesize($path);
+                imagepng(imagecreatetruecolor(1200, 1200), $path);
+                file_put_contents($path, str_pad(file_get_contents($path), $fileSize, "\0"));
+                return parent::prepareDirectory($directory);
+            }
+        };
+        $reducer->memoryLimit = memory_get_usage(true) + 20 * 1024 ** 2;
+
+        self::assertNull($reducer->getReducedFileName($this->directory, 'cover.png'));
+    }
+
+    public function testShouldNotDecodeTheImageWhenTheCopyCannotBeStored(): void
+    {
+        $this->createNoisyPng('cover.png', 600, 600);
+        file_put_contents($this->directory . '/openGraph', '');
+
+        self::assertNull($this->createReducerThatMustNotReduce(-1)->getReducedFileName($this->directory, 'cover.png'));
+    }
 }

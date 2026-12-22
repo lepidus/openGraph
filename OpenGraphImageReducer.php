@@ -7,10 +7,12 @@ use PKP\file\FileManager;
 class OpenGraphImageReducer
 {
     public const MAX_FILE_SIZE = 600000;
+    public const MAX_SOURCE_SIZE = 30000000;
+    public const MAX_PIXELS = 25000000;
     public const MIN_WIDTH = 300;
     public const MAX_WIDTH = 1200;
     public const QUALITIES = [85, 75, 65];
-    public const BYTES_PER_PIXEL = 5;
+    public const BYTES_PER_PIXEL = 10;
 
     public const COPIES_DIRECTORY = 'openGraph';
 
@@ -27,7 +29,12 @@ class OpenGraphImageReducer
             return $reducedFileName;
         }
 
-        $contents = $this->reduce($sourcePath);
+        $fileSize = filesize($sourcePath);
+        if (!$this->canReduce($sourcePath, $fileSize) || !$this->prepareDirectory(dirname($reducedPath))) {
+            return null;
+        }
+
+        $contents = $this->reduce($sourcePath, $fileSize);
         if ($contents === null || !$this->store($contents, $reducedPath)) {
             return null;
         }
@@ -61,13 +68,39 @@ class OpenGraphImageReducer
         return is_file($path) && filesize($path) >= self::MAX_FILE_SIZE;
     }
 
-    protected function reduce(string $sourcePath): ?string
+    protected function canReduce(string $sourcePath, int $fileSize): bool
     {
-        $size = @getimagesize($sourcePath);
-        if (!$size || !function_exists('imagecreatefromstring') || !$this->fitsInMemory($size[0], $size[1])) {
+        return $this->isSupported()
+            && $fileSize <= self::MAX_SOURCE_SIZE
+            && $this->canDecode(@getimagesize($sourcePath), $fileSize);
+    }
+
+    protected function canDecode($size, int $unreadBytes): bool
+    {
+        return $size
+            && $size[0] > 0
+            && $size[1] > 0
+            && $size[0] * $size[1] <= self::MAX_PIXELS
+            && $this->fitsInMemory($size[0], $size[1], $unreadBytes);
+    }
+
+    protected function isSupported(): bool
+    {
+        return function_exists('imagecreatefromstring') && function_exists('imagejpeg');
+    }
+
+    protected function reduce(string $sourcePath, int $fileSize): ?string
+    {
+        $contents = (string) @file_get_contents($sourcePath, false, null, 0, $fileSize + 1);
+        if (strlen($contents) !== $fileSize) {
             return null;
         }
-        $source = @imagecreatefromstring(file_get_contents($sourcePath));
+        $size = @getimagesizefromstring($contents);
+        if (!$this->canDecode($size, 0)) {
+            return null;
+        }
+        $source = @imagecreatefromstring($contents);
+        unset($contents);
         if (!$source) {
             return null;
         }
@@ -76,6 +109,7 @@ class OpenGraphImageReducer
         $minimumWidth = min(self::MIN_WIDTH, $size[0]);
         $width = min(self::MAX_WIDTH, $size[0]);
         while (true) {
+            $resized = null;
             $resized = $this->orient($this->resize($source, $width), $orientation);
             foreach (self::QUALITIES as $quality) {
                 $contents = $this->encode($resized, $quality);
@@ -96,7 +130,7 @@ class OpenGraphImageReducer
         $sourceHeight = imagesy($source);
         $height = max(1, (int) round($sourceHeight * $width / $sourceWidth));
         $resized = imagecreatetruecolor($width, $height);
-        imagefill($resized, 0, 0, imagecolorallocate($resized, 255, 255, 255));
+        imagefilledrectangle($resized, 0, 0, $width, $height, imagecolorallocate($resized, 255, 255, 255));
         imagecopyresampled($resized, $source, 0, 0, 0, 0, $width, $height, $sourceWidth, $sourceHeight);
         return $resized;
     }
@@ -131,16 +165,17 @@ class OpenGraphImageReducer
         return (string) ob_get_clean();
     }
 
+    protected function prepareDirectory(string $directory): bool
+    {
+        if (!is_dir($directory) && is_writable(dirname($directory))) {
+            @(new FileManager())->mkdir($directory);
+        }
+        return is_dir($directory) && is_writable($directory);
+    }
+
     protected function store(string $contents, string $reducedPath): bool
     {
-        $directory = dirname($reducedPath);
-        if (!is_dir($directory) && (!is_writable(dirname($directory)) || !(new FileManager())->mkdir($directory))) {
-            return false;
-        }
-        if (!is_writable($directory)) {
-            return false;
-        }
-        $temporaryPath = tempnam($directory, 'og_');
+        $temporaryPath = tempnam(dirname($reducedPath), 'og_');
         if ($temporaryPath === false) {
             return false;
         }
@@ -153,15 +188,20 @@ class OpenGraphImageReducer
         return $stored;
     }
 
-    protected function fitsInMemory(int $width, int $height): bool
+    protected function fitsInMemory(int $width, int $height, int $unreadBytes): bool
     {
-        $limit = ini_parse_quantity((string) ini_get('memory_limit'));
+        $limit = $this->getMemoryLimit();
         if ($limit <= 0) {
             return true;
         }
         $targetWidth = min(self::MAX_WIDTH, $width);
         $targetHeight = $height * $targetWidth / $width;
-        $required = ($width * $height + $targetWidth * $targetHeight) * self::BYTES_PER_PIXEL;
+        $required = ($width * $height + $targetWidth * $targetHeight) * self::BYTES_PER_PIXEL + $unreadBytes;
         return memory_get_usage(true) + $required < $limit;
+    }
+
+    protected function getMemoryLimit(): int
+    {
+        return ini_parse_quantity((string) ini_get('memory_limit'));
     }
 }
