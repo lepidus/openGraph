@@ -35,11 +35,11 @@ class OpenGraphPlugin extends GenericPlugin
     {
         if (parent::register($category, $path, $mainContextId)) {
             if ($this->getEnabled($mainContextId)) {
-                Hook::add('ArticleHandler::view', $this->submissionView(...));
-                Hook::add('PreprintHandler::view', $this->submissionView(...));
-                Hook::add('CatalogBookHandler::book', $this->submissionView(...));
-                Hook::add('TemplateManager::display', $this->issueView(...));
-                Hook::add('Publication::edit', $this->removeStaleImages(...));
+                Hook::add('ArticleHandler::view', [$this, 'submissionView']);
+                Hook::add('PreprintHandler::view', [$this, 'submissionView']);
+                Hook::add('CatalogBookHandler::book', [$this, 'submissionView']);
+                Hook::add('TemplateManager::display', [$this, 'issueView']);
+                Hook::add('Publication::edit', [$this, 'removeStaleImages']);
             }
             return true;
         }
