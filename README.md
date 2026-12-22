@@ -1,7 +1,7 @@
 # Open Graph
 Exposes OJS, OMP and OPS metadata using the Open Graph protocol (https://ogp.me/). Tags are visible in the article, book and preprint landing pages and in the issue landing page in OJS.
 
-The metadata is used when published submissions and issues are shared in Facebook and LinkedIn.
+The metadata is used when published submissions and issues are shared in Facebook, LinkedIn and WhatsApp.
 
 OJS, OMP and OPS 3.5
 
