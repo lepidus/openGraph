@@ -233,4 +233,62 @@ class OpenGraphImageReducerTest extends PKPTestCase
 
         self::assertNull($this->createReducerThatMustNotReduce(-1)->getReducedFileName($this->directory, 'cover.png'));
     }
+
+    public function testShouldFollowTheProcessUmaskWhenNoneIsConfigured(): void
+    {
+        $this->createNoisyPng('cover.png', 600, 600);
+        $configData = & Config::getData();
+        $configuredUmask = $configData['files']['umask'] ?? null;
+        $configData['files']['umask'] = '';
+        $processUmask = umask(0022);
+
+        $reduced = $this->reducer->getReducedFileName($this->directory, 'cover.png');
+
+        umask($processUmask);
+        $configData['files']['umask'] = $configuredUmask;
+        self::assertSame(0644, fileperms($this->directory . '/' . $reduced) & 0777);
+    }
+
+    public function testShouldPreserveTemporaryFileOfAnotherRequest(): void
+    {
+        $this->createNoisyPng('cover.png', 600, 600);
+        mkdir($this->directory . '/openGraph');
+        $reducer = new class () extends OpenGraphImageReducer {
+            protected function getTemporaryPath(string $reducedPath): string
+            {
+                return dirname($reducedPath) . '/cover.png.1.jpg.1.tmp';
+            }
+        };
+        $temporaryPath = $this->directory . '/openGraph/cover.png.1.jpg.1.tmp';
+        file_put_contents($temporaryPath, 'in use');
+
+        self::assertNull($reducer->getReducedFileName($this->directory, 'cover.png'));
+        self::assertSame('in use', file_get_contents($temporaryPath));
+    }
+
+    public function testShouldRemoveOnlyAbandonedTemporaryFiles(): void
+    {
+        mkdir($this->directory . '/openGraph');
+        touch($this->directory . '/openGraph/a.png.1.jpg.1.tmp', time() - 7200);
+        touch($this->directory . '/openGraph/b.png.1.jpg.2.tmp');
+        touch($this->directory . '/openGraph/unrelated.txt', time() - 7200);
+
+        $this->reducer->removeStaleCopies($this->directory);
+
+        self::assertSame(['b.png.1.jpg.2.tmp', 'unrelated.txt'], array_values(array_diff(scandir($this->directory . '/openGraph'), ['.', '..'])));
+        unlink($this->directory . '/openGraph/unrelated.txt');
+    }
+
+    public function testShouldRemoveCopiesWhenThePathHasBrackets(): void
+    {
+        $directory = $this->directory . '/public[1]';
+        mkdir($directory . '/openGraph', 0777, true);
+        touch($directory . '/openGraph/deleted.png.1.jpg');
+
+        $this->reducer->removeStaleCopies($directory);
+
+        self::assertFileDoesNotExist($directory . '/openGraph/deleted.png.1.jpg');
+        rmdir($directory . '/openGraph');
+        rmdir($directory);
+    }
 }
