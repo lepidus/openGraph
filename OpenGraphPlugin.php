@@ -218,7 +218,7 @@ class OpenGraphPlugin extends GenericPlugin
 
     public function usesReducedImage(int $contextId): bool
     {
-        return (bool) $this->getSetting($contextId, 'useReducedImage');
+        return (bool) ($this->getSetting($contextId, 'useReducedImage') ?? true);
     }
 
     public function setUsesReducedImage(int $contextId, bool $usesReducedImage): void
