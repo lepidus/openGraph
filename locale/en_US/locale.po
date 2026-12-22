@@ -18,7 +18,4 @@ msgid "plugins.generic.openGraph.description"
 msgstr "This plugin presents published content using the Open Graph protocol."
 
 msgid "plugins.generic.openGraph.settings.useReducedImage"
-msgstr "Use a reduced image in og:image"
-
-msgid "plugins.generic.openGraph.settings.useReducedImage.description"
-msgstr "Enable this option to show the image in WhatsApp previews, which require files under 600 KB. Heavier covers are shared as a reduced JPEG copy; the original cover is not changed."
+msgstr "Reduce og:image files of 600 KB or more"
