@@ -16,3 +16,6 @@ msgstr "Open Graph -lisäosa"
 
 msgid "plugins.generic.openGraph.description"
 msgstr "Tämä lisäosa esittää metadatan Open Graph -protokollan mukaisessa muodossa."
+
+msgid "plugins.generic.openGraph.settings.useReducedImage"
+msgstr "Pienennä vähintään 600 kt:n og:image-kuvat"
