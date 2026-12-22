@@ -13,7 +13,7 @@
 <version>
 	<application>openGraph</application>
 	<type>plugins.generic</type>
-	<release>3.4.0.3</release>
+	<release>3.4.0.4</release>
 	<date>2026-12-22</date>
 	<lazy-load>1</lazy-load>
 	<class>OpenGraphPlugin</class>
