@@ -93,6 +93,36 @@ class OpenGraphImageReducerTest extends PKPTestCase
         self::assertFileExists($this->directory . '/kept.png');
     }
 
+    /** @dataProvider orientations */
+    public function testShouldKeepTheDisplayedOrientation(int $orientation, int $width, int $height, array $redCorner): void
+    {
+        $this->createNoisyPng('noise.png', 1200, 800);
+        $image = imagecreatefrompng($this->directory . '/noise.png');
+        imagefilledrectangle($image, 0, 0, 300, 300, 0xFF0000);
+        ob_start();
+        imagejpeg($image, null, 98);
+        $jpeg = ob_get_clean();
+        $exif = "Exif\0\0II*\0" . pack('VvvvVvvV', 8, 1, 0x0112, 3, 1, $orientation, 0, 0);
+        file_put_contents($this->directory . '/photo.jpg', substr($jpeg, 0, 2) . "\xFF\xE1" . pack('n', strlen($exif) + 2) . $exif . substr($jpeg, 2));
+
+        $reduced = imagecreatefromjpeg($this->directory . '/' . $this->reducer->getReducedFileName($this->directory, 'photo.jpg'));
+
+        self::assertSame($width > $height, imagesx($reduced) > imagesy($reduced));
+        $x = $redCorner[0] ? imagesx($reduced) - 40 : 40;
+        $y = $redCorner[1] ? imagesy($reduced) - 40 : 40;
+        $color = imagecolorsforindex($reduced, imagecolorat($reduced, $x, $y));
+        self::assertGreaterThan(200, $color['red']);
+        self::assertLessThan(60, $color['green'] + $color['blue']);
+    }
+
+    public static function orientations(): array
+    {
+        return [
+            [1, 1200, 800, [0, 0]], [2, 1200, 800, [1, 0]], [3, 1200, 800, [1, 1]], [4, 1200, 800, [0, 1]],
+            [5, 800, 1200, [0, 0]], [6, 800, 1200, [1, 0]], [7, 800, 1200, [1, 1]], [8, 800, 1200, [0, 1]],
+        ];
+    }
+
     public function testShouldKeepOriginalWhenFileIsNotAReadableImage(): void
     {
         file_put_contents($this->directory . '/cover.svg', '<svg>' . str_repeat(' ', 700000) . '</svg>');

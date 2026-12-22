@@ -70,10 +70,11 @@ class OpenGraphImageReducer
             return null;
         }
 
+        $orientation = $this->getOrientation($sourcePath, $size[2]);
         $minimumWidth = min(self::MIN_WIDTH, $size[0]);
         $width = min(self::MAX_WIDTH, $size[0]);
         while (true) {
-            $resized = $this->resize($source, $width);
+            $resized = $this->orient($this->resize($source, $width), $orientation);
             foreach (self::QUALITIES as $quality) {
                 $contents = $this->encode($resized, $quality);
                 if (strlen($contents) > 0 && strlen($contents) < self::MAX_FILE_SIZE) {
@@ -96,6 +97,29 @@ class OpenGraphImageReducer
         imagefill($resized, 0, 0, imagecolorallocate($resized, 255, 255, 255));
         imagecopyresampled($resized, $source, 0, 0, 0, 0, $width, $height, $sourceWidth, $sourceHeight);
         return $resized;
+    }
+
+    protected function getOrientation(string $path, int $imageType): int
+    {
+        if ($imageType !== IMAGETYPE_JPEG || !function_exists('exif_read_data')) {
+            return 1;
+        }
+        $exif = @exif_read_data($path);
+        return (int) ($exif['Orientation'] ?? 1);
+    }
+
+    protected function orient($image, int $orientation)
+    {
+        $angles = [3 => 180, 5 => 270, 6 => 270, 7 => 90, 8 => 90];
+        if (isset($angles[$orientation])) {
+            $image = imagerotate($image, $angles[$orientation], 0);
+        }
+        if (in_array($orientation, [2, 5, 7])) {
+            imageflip($image, IMG_FLIP_HORIZONTAL);
+        } elseif ($orientation === 4) {
+            imageflip($image, IMG_FLIP_VERTICAL);
+        }
+        return $image;
     }
 
     protected function encode($image, int $quality): string
