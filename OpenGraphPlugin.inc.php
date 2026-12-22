@@ -28,6 +28,7 @@ class OpenGraphPlugin extends GenericPlugin
                 HookRegistry::register('PreprintHandler::view', array(&$this, 'submissionView'));
                 HookRegistry::register('CatalogBookHandler::book', array(&$this, 'submissionView'));
                 HookRegistry::register('TemplateManager::display', array(&$this, 'issueView'));
+                HookRegistry::register('Publication::edit', array(&$this, 'removeReplacedCovers'));
             }
             return true;
         }
@@ -60,6 +61,7 @@ class OpenGraphPlugin extends GenericPlugin
             $context = $request->getContext();
             $issue = $templateMgr->getTemplateVars('issue');
             if ($issue) {
+                $this->removeStaleImages($context->getId());
                 $templateMgr = TemplateManager::getManager($request);
                 $templateMgr->addHeader('openGraphSiteName', '<meta property="og:site_name" content="' . htmlspecialchars($context->getName($context->getPrimaryLocale())) . '"/>');
                 $templateMgr->addHeader('openGraphObjectType', '<meta property="og:type" content="website"/>');
@@ -67,7 +69,7 @@ class OpenGraphPlugin extends GenericPlugin
                 $templateMgr->addHeader('openGraphUrl', '<meta property="og:url" content="' . htmlspecialchars($request->url(null, 'issue', 'view', array($issue->getBestIssueId()))) . '"/>');
                 $templateMgr->addHeader('openGraphLocale', '<meta property="og:locale" content="' . htmlspecialchars($this->getOpenGraphLocale($context->getPrimaryLocale())) . '"/>');
                 if ($issue && $issueCoverImage = $issue->getLocalizedCoverImageUrl()) {
-                    $templateMgr->addHeader('openGraphImage', '<meta name="image" property="og:image" content="' . htmlspecialchars($issueCoverImage) . '"/>');
+                    $templateMgr->addHeader('openGraphImage', '<meta name="image" property="og:image" content="' . htmlspecialchars($this->getShareableImageUrl($issueCoverImage, $context->getId())) . '"/>');
                     $templateMgr->addHeader('twitterCard', '<meta name="twitter:card" content="summary_large_image" />');
                     $templateMgr->addHeader('twitterSiteName', '<meta name="twitter:site" content="' . htmlspecialchars($context->getName($context->getPrimaryLocale())) . '"/>');
                     $templateMgr->addHeader('twitterTitle', '<meta name="twitter:title" content="' . htmlspecialchars($context->getName($context->getPrimaryLocale())) . " " . htmlspecialchars($issue->getIssueIdentification()) . '"/>');
@@ -109,6 +111,7 @@ class OpenGraphPlugin extends GenericPlugin
             $submissionPath = array('article', 'view');
             $objectType = "article";
         }
+        $this->removeStaleImages($context->getId());
 
         $templateMgr = TemplateManager::getManager($request);
         $templateMgr->addHeader('openGraphSiteName', '<meta property="og:site_name" content="' . htmlspecialchars($context->getName($context->getPrimaryLocale())) . '"/>');
@@ -141,6 +144,7 @@ class OpenGraphPlugin extends GenericPlugin
             $openGraphImage = $submissionCoverImage;
         }
         if ($openGraphImage) {
+            $openGraphImage = $this->getShareableImageUrl($openGraphImage, $context->getId());
             $templateMgr->addHeader('openGraphImage', '<meta name="image" property="og:image" content="' . htmlspecialchars($openGraphImage) . '"/>');
         }
 
@@ -179,6 +183,119 @@ class OpenGraphPlugin extends GenericPlugin
         }
 
         return false;
+    }
+
+    public function getShareableImageUrl(string $imageUrl, int $contextId): string
+    {
+        if (!$this->usesReducedImage($contextId)) {
+            return $imageUrl;
+        }
+        $reducedFileName = $this->getImageReducer()->getReducedFileName($this->getImagesDirectory($contextId), basename($imageUrl));
+        return $reducedFileName ? dirname($imageUrl) . '/' . $reducedFileName : $imageUrl;
+    }
+
+    public function usesReducedImage(int $contextId): bool
+    {
+        return (bool) ($this->getSetting($contextId, 'useReducedImage') ?? true);
+    }
+
+    public function setUsesReducedImage(int $contextId, bool $usesReducedImage): void
+    {
+        $this->updateSetting($contextId, 'useReducedImage', $usesReducedImage, 'bool');
+        if (!$usesReducedImage) {
+            $this->getImageReducer()->removeAllCopies($this->getImagesDirectory($contextId));
+        }
+    }
+
+    public function setEnabled($enabled)
+    {
+        parent::setEnabled($enabled);
+        $contextId = (int) $this->getCurrentContextId();
+        if (!$enabled && $contextId > 0) {
+            $this->getImageReducer()->removeAllCopies($this->getImagesDirectory($contextId));
+        }
+    }
+
+    public function removeReplacedCovers($hookName, $args)
+    {
+        [$newPublication, $publication, $params] = $args;
+        if (array_key_exists('coverImage', $params)) {
+            $contextId = $this->getPublicationContextId($publication);
+            $replacedCovers = array_diff(
+                array_column((array) $publication->getData('coverImage'), 'uploadName'),
+                array_column((array) $newPublication->getData('coverImage'), 'uploadName')
+            );
+            $this->getImageReducer()->removeCopiesOf($this->getImagesDirectory($contextId), $replacedCovers);
+            $this->removeStaleImages($contextId);
+        }
+        return false;
+    }
+
+    protected function removeStaleImages(int $contextId): void
+    {
+        $directory = $this->getImagesDirectory($contextId);
+        if ($this->usesReducedImage($contextId)) {
+            $this->getImageReducer()->removeStaleCopies($directory);
+        } else {
+            $this->getImageReducer()->removeAllCopies($directory);
+        }
+    }
+
+    protected function getPublicationContextId($publication): int
+    {
+        return (int) Services::get('submission')->get($publication->getData('submissionId'))->getData('contextId');
+    }
+
+    protected function getImageReducer()
+    {
+        $this->import('OpenGraphImageReducer');
+        return new OpenGraphImageReducer();
+    }
+
+    protected function getImagesDirectory(int $contextId): string
+    {
+        import('classes.file.PublicFileManager');
+        return (new PublicFileManager())->getContextFilesPath($contextId);
+    }
+
+    public function getActions($request, $actionArgs)
+    {
+        $actions = parent::getActions($request, $actionArgs);
+        if (!$this->getEnabled() || !$request->getContext()) {
+            return $actions;
+        }
+        $url = $request->getRouter()->url($request, null, null, 'manage', null, [
+            'verb' => 'settings',
+            'plugin' => $this->getName(),
+            'category' => 'generic',
+        ]);
+        import('lib.pkp.classes.linkAction.request.AjaxModal');
+        array_unshift($actions, new LinkAction(
+            'settings',
+            new AjaxModal($url, $this->getDisplayName()),
+            __('manager.plugins.settings')
+        ));
+        return $actions;
+    }
+
+    public function manage($args, $request)
+    {
+        $context = $request->getContext();
+        if ($request->getUserVar('verb') !== 'settings' || !$context) {
+            return parent::manage($args, $request);
+        }
+        $this->import('OpenGraphSettingsForm');
+        $form = new OpenGraphSettingsForm($this, $context->getId());
+        if (!$request->getUserVar('save')) {
+            $form->initData();
+            return new JSONMessage(true, $form->fetch($request));
+        }
+        $form->readInputData();
+        if (!$form->validate()) {
+            return new JSONMessage(true, $form->fetch($request));
+        }
+        $form->execute();
+        return new JSONMessage(true);
     }
 
     /**
