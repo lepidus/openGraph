@@ -16,3 +16,6 @@ msgstr "Open Graph Plugin"
 
 msgid "plugins.generic.openGraph.description"
 msgstr "This plugin presents published content using the Open Graph protocol."
+
+msgid "plugins.generic.openGraph.settings.useReducedImage"
+msgstr "Reduce og:image files of 600 KB or more"
