@@ -57,6 +57,15 @@ class OpenGraphImageReducer
         }
     }
 
+    public function removeCopiesOf(string $directory, array $fileNames): void
+    {
+        foreach ($this->getCopies($directory) as $copyPath => [$fileName]) {
+            if (in_array($fileName, $fileNames, true)) {
+                @unlink($copyPath);
+            }
+        }
+    }
+
     public function removeAllCopies(string $directory): void
     {
         foreach (array_merge(array_keys($this->getCopies($directory)), $this->getTemporaryFiles($directory)) as $path) {

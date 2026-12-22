@@ -16,6 +16,7 @@
 namespace APP\plugins\generic\openGraph;
 
 use APP\core\Application;
+use APP\facades\Repo;
 use APP\file\PublicFileManager;
 use APP\template\TemplateManager;
 use PKP\core\JSONMessage;
@@ -38,7 +39,7 @@ class OpenGraphPlugin extends GenericPlugin
                 Hook::add('PreprintHandler::view', $this->submissionView(...));
                 Hook::add('CatalogBookHandler::book', $this->submissionView(...));
                 Hook::add('TemplateManager::display', $this->issueView(...));
-                Hook::add('Publication::edit', $this->removeStaleImages(...));
+                Hook::add('Publication::edit', $this->removeReplacedCovers(...));
             }
             return true;
         }
@@ -66,12 +67,12 @@ class OpenGraphPlugin extends GenericPlugin
         $template = $args[1];
 
         if ($template == 'frontend/pages/issue.tpl') {
-            $this->removeStaleImages($hookName, $args);
             $templateMgr = $args[0];
             $request = $this->getRequest();
             $context = $request->getContext();
             $issue = $templateMgr->getTemplateVars('issue');
             if ($issue) {
+                $this->removeStaleImages($context->getId());
                 $templateMgr = TemplateManager::getManager($request);
                 $templateMgr->addHeader('openGraphSiteName', '<meta property="og:site_name" content="' . htmlspecialchars($context->getName($context->getPrimaryLocale())) . '"/>');
                 $templateMgr->addHeader('openGraphObjectType', '<meta property="og:type" content="website"/>');
@@ -122,7 +123,7 @@ class OpenGraphPlugin extends GenericPlugin
             $objectType = "article";
         }
         $publicationLocale = $publication->getData('locale');
-        $this->removeStaleImages($hookName, $args);
+        $this->removeStaleImages($context->getId());
 
         $templateMgr = TemplateManager::getManager($request);
         $templateMgr->addHeader('openGraphSiteName', '<meta property="og:site_name" content="' . htmlspecialchars($context->getName($context->getPrimaryLocale())) . '"/>');
@@ -228,12 +229,43 @@ class OpenGraphPlugin extends GenericPlugin
         }
     }
 
-    public function removeStaleImages($hookName, $args)
+    public function setEnabled($enabled)
     {
-        if ($context = $this->getRequest()->getContext()) {
-            (new OpenGraphImageReducer())->removeStaleCopies($this->getImagesDirectory($context->getId()));
+        parent::setEnabled($enabled);
+        $contextId = (int) $this->getCurrentContextId();
+        if (!$enabled && $contextId > 0) {
+            (new OpenGraphImageReducer())->removeAllCopies($this->getImagesDirectory($contextId));
+        }
+    }
+
+    public function removeReplacedCovers($hookName, $args)
+    {
+        [$newPublication, $publication, $params] = $args;
+        if (array_key_exists('coverImage', $params)) {
+            $contextId = $this->getPublicationContextId($publication);
+            $replacedCovers = array_diff(
+                array_column((array) $publication->getData('coverImage'), 'uploadName'),
+                array_column((array) $newPublication->getData('coverImage'), 'uploadName')
+            );
+            (new OpenGraphImageReducer())->removeCopiesOf($this->getImagesDirectory($contextId), $replacedCovers);
+            $this->removeStaleImages($contextId);
         }
         return false;
+    }
+
+    protected function removeStaleImages(int $contextId): void
+    {
+        $directory = $this->getImagesDirectory($contextId);
+        if ($this->usesReducedImage($contextId)) {
+            (new OpenGraphImageReducer())->removeStaleCopies($directory);
+        } else {
+            (new OpenGraphImageReducer())->removeAllCopies($directory);
+        }
+    }
+
+    protected function getPublicationContextId($publication): int
+    {
+        return (int) Repo::submission()->get($publication->getData('submissionId'))->getData('contextId');
     }
 
     protected function getImagesDirectory(int $contextId): string
