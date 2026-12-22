@@ -18,7 +18,7 @@ class OpenGraphSettingsForm extends Form
 
     public function initData()
     {
-        $this->setData('useReducedImage', (bool) $this->plugin->getSetting($this->contextId, 'useReducedImage'));
+        $this->setData('useReducedImage', $this->plugin->usesReducedImage($this->contextId));
     }
 
     public function readInputData()
@@ -34,7 +34,7 @@ class OpenGraphSettingsForm extends Form
 
     public function execute(...$functionArgs)
     {
-        $this->plugin->updateSetting($this->contextId, 'useReducedImage', (bool) $this->getData('useReducedImage'), 'bool');
+        $this->plugin->setUsesReducedImage($this->contextId, (bool) $this->getData('useReducedImage'));
         parent::execute(...$functionArgs);
     }
 }
